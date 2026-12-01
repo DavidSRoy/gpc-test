@@ -107,23 +107,38 @@ checks its own Sec-GPC header, its navigator.globalPrivacyControl value, and
 whether window.opener is set, then posts that result back here with
 postMessage.</p>
 <p><button id="openBtn" style="font-size:1.1rem;padding:12px 20px">Open popup child</button></p>
+<p id="open-status"></p>
+<p id="js-status">JavaScript: (not yet run)</p>
+<p>If the button does nothing, your browser is blocking popups for this site.
+Use this fallback instead — it opens the same child page in a new tab
+(rel="opener" keeps window.opener set), and the child can still post its
+result back here:<br>
+<a href="/gpc-test/popup-child" target="_blank" rel="opener">Open popup child in a new tab</a></p>
 <h2>Message received from popup</h2>
 <pre id="received">(waiting — no message yet)</pre>
 <p><a href="/gpc-test">Back to main test page</a></p>
 <script>
+document.getElementById('js-status').textContent = 'JavaScript: running';
 document.getElementById('openBtn').addEventListener('click', function () {
-  window.open('/gpc-test/popup-child', 'gpcPopupChild', 'width=520,height=560');
+  var status = document.getElementById('open-status');
+  status.textContent = 'Button clicked — attempting to open the popup…';
+  var w = window.open('/gpc-test/popup-child', 'gpcPopupChild', 'width=520,height=560');
+  if (w) {
+    status.textContent = 'Popup opened — waiting for its message…';
+  } else {
+    status.textContent = 'The popup was blocked by the browser. Use the fallback link below instead.';
+  }
 });
 window.addEventListener('message', function (e) {
   if (e.origin !== window.location.origin) return;
   var d = e.data;
   if (!d || d.type !== 'gpc-popup-result') return;
   document.getElementById('received').textContent =
-    'type: ' + d.type + '\n' +
-    'secGpcHeader: ' + d.secGpcHeader + '\n' +
-    'navigator.globalPrivacyControl: ' + d.globalPrivacyControl + '\n' +
-    'window.opener non-null: ' + d.openerPresent + '\n' +
-    'child host: ' + d.childHost + '\n' +
+    'type: ' + d.type + '\\n' +
+    'secGpcHeader: ' + d.secGpcHeader + '\\n' +
+    'navigator.globalPrivacyControl: ' + d.globalPrivacyControl + '\\n' +
+    'window.opener non-null: ' + d.openerPresent + '\\n' +
+    'child host: ' + d.childHost + '\\n' +
     'received at: ' + new Date().toISOString();
 });
 </script>`;
