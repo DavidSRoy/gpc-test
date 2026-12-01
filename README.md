@@ -24,6 +24,12 @@ It verifies whether a visiting browser sends the `Sec-GPC: 1` HTTP header.
   "Main page", "Same-origin iframe", "Cross-origin iframe" — so one
   screenshot shows all three verdicts at once. Log entries are tagged
   `main:<host>` or `frame:<host>` so frame requests can be told apart.
+- **Popup round-trip test** — `/gpc-test/popup` has a button that opens
+  `/gpc-test/popup-child` with `window.open()`. The child echoes its own
+  Sec-GPC header verdict, its `navigator.globalPrivacyControl` value, and
+  whether `window.opener` is non-null, then `postMessage`s that same result
+  back to the opener, which displays it on the page. Linked from the main
+  page.
 - **No client-side tricks** — the verdict comes only from headers the server
   actually received. `navigator.globalPrivacyControl` is shown as a
   secondary FYI only.
