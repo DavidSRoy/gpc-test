@@ -88,7 +88,7 @@ document.getElementById('js-verdict').textContent =
 
 <h2>All received headers (main page request)</h2>
 <table>${rows}</table>
-<p><a href="/gpc-test/log">View visit log</a></p>
+<p><a href="/gpc-test/log">View visit log</a> · <a href="/gpc-test/popup">Popup round-trip test</a></p>
 <script>
 try { var v = navigator.globalPrivacyControl;
   if (typeof v !== 'undefined') document.getElementById('js-fyi').textContent =
@@ -96,6 +96,86 @@ try { var v = navigator.globalPrivacyControl;
 } catch (e) {}
 </script>`;
       return new Response(shell('GPC Test', body), { headers: HEADERS });
+    }
+
+    if (url.pathname === '/gpc-test/popup') {
+      logVisit(request, env, ctx, 'popup-opener:' + url.host);
+      const body = `
+<h1>GPC Test — Popup Round-Trip</h1>
+<p>Click the button to open a popup child page on this same host. The child
+checks its own Sec-GPC header, its navigator.globalPrivacyControl value, and
+whether window.opener is set, then posts that result back here with
+postMessage.</p>
+<p><button id="openBtn" style="font-size:1.1rem;padding:12px 20px">Open popup child</button></p>
+<p id="open-status"></p>
+<p id="js-status">JavaScript: (not yet run)</p>
+<p>If the button does nothing, your browser is blocking popups for this site.
+Use this fallback instead — it opens the same child page in a new tab
+(rel="opener" keeps window.opener set), and the child can still post its
+result back here:<br>
+<a href="/gpc-test/popup-child" target="_blank" rel="opener">Open popup child in a new tab</a></p>
+<h2>Message received from popup</h2>
+<pre id="received">(waiting — no message yet)</pre>
+<p><a href="/gpc-test">Back to main test page</a></p>
+<script>
+document.getElementById('js-status').textContent = 'JavaScript: running';
+document.getElementById('openBtn').addEventListener('click', function () {
+  var status = document.getElementById('open-status');
+  status.textContent = 'Button clicked — attempting to open the popup…';
+  var w = window.open('/gpc-test/popup-child', 'gpcPopupChild', 'width=520,height=560');
+  if (w) {
+    status.textContent = 'Popup opened — waiting for its message…';
+  } else {
+    status.textContent = 'The popup was blocked by the browser. Use the fallback link below instead.';
+  }
+});
+window.addEventListener('message', function (e) {
+  if (e.origin !== window.location.origin) return;
+  var d = e.data;
+  if (!d || d.type !== 'gpc-popup-result') return;
+  document.getElementById('received').textContent =
+    'type: ' + d.type + '\\n' +
+    'secGpcHeader: ' + d.secGpcHeader + '\\n' +
+    'navigator.globalPrivacyControl: ' + d.globalPrivacyControl + '\\n' +
+    'window.opener non-null: ' + d.openerPresent + '\\n' +
+    'child host: ' + d.childHost + '\\n' +
+    'received at: ' + new Date().toISOString();
+});
+</script>`;
+      return new Response(shell('GPC Test — Popup', body), { headers: HEADERS });
+    }
+
+    if (url.pathname === '/gpc-test/popup-child') {
+      logVisit(request, env, ctx, 'popup-child:' + url.host);
+      const body = `
+<h1>GPC Test — Popup Child</h1>
+<div class="host">child page served by: ${esc(url.host)}</div>
+<div class="verdict small ${gpc ? 'yes' : 'no'}">Sec-GPC: 1 received: ${gpc ? 'YES' : 'NO'}</div>
+<div class="verdict small" id="js-verdict">navigator.globalPrivacyControl: (evaluating…)</div>
+<div class="verdict small" id="opener-verdict">window.opener: (evaluating…)</div>
+<p id="sent-note">This page posts its result back to its opener with postMessage.</p>
+<script>
+var result = {
+  type: 'gpc-popup-result',
+  secGpcHeader: ${gpc ? 'true' : 'false'},
+  globalPrivacyControl: String(navigator.globalPrivacyControl),
+  openerPresent: window.opener !== null,
+  childHost: window.location.host
+};
+document.getElementById('js-verdict').textContent =
+  'navigator.globalPrivacyControl: ' + result.globalPrivacyControl;
+document.getElementById('opener-verdict').textContent =
+  'window.opener: ' + (result.openerPresent ? 'non-null' : 'null');
+if (result.openerPresent) {
+  window.opener.postMessage(result, window.location.origin);
+  document.getElementById('sent-note').textContent =
+    'Result posted to opener via postMessage.';
+} else {
+  document.getElementById('sent-note').textContent =
+    'No opener (this page was opened directly), so nothing was posted.';
+}
+</script>`;
+      return new Response(shell('GPC Test — Popup Child', body), { headers: HEADERS });
     }
 
     if (url.pathname === '/gpc-test/log') {
