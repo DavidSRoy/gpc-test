@@ -12,6 +12,8 @@ const LOG_FILE = process.env.LOG_FILE || path.join(__dirname, 'gpc-visits.log');
 // The cross-origin iframe is served by a second host running the same code.
 const CROSS_ORIGIN_FRAME_URL = process.env.CROSS_ORIGIN_FRAME_URL ||
   'https://gpc-test-frame.davidsroy.workers.dev/gpc-test/frame';
+const CROSS_ORIGIN_PIXEL_BASE = 'https://gpc-test-frame.davidsroy.workers.dev';
+const pixelResults = new Map(); // token -> {gpc, ts, host} for image requests
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -51,6 +53,25 @@ const server = http.createServer((req, res) => {
     return gpc;
   }
 
+  if (url.pathname === '/gpc-test/pixel') {
+    const gpc = logVisit('pixel:' + (req.headers.host || ''));
+    const t = url.searchParams.get('t') || '';
+    if (t) pixelResults.set(t, { gpc: gpc, ts: new Date().toISOString(), host: req.headers.host || '' });
+    const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+    res.writeHead(200, { 'Content-Type': 'image/gif' });
+    res.end(gif);
+    return;
+  }
+
+  if (url.pathname === '/gpc-test/pixel-result') {
+    const t = url.searchParams.get('t') || '';
+    const rec = pixelResults.get(t);
+    const out = rec ? Object.assign({ found: true }, rec) : { found: false };
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+    res.end(JSON.stringify(out));
+    return;
+  }
+
   if (url.pathname === '/gpc-test/frame') {
     const gpc = logVisit('frame:' + (req.headers.host || ''));
     const body = `
@@ -69,6 +90,8 @@ document.getElementById('js-verdict').textContent =
 
   if (url.pathname === '/gpc-test' || url.pathname === '/gpc-test/') {
     const gpc = logVisit('main:' + (req.headers.host || ''));
+    const tokSame = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    const tokCross = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 
     const rows = Object.entries(req.headers)
       .map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('');
@@ -84,6 +107,15 @@ document.getElementById('js-verdict').textContent =
 <p class="frame-label">Cross-origin iframe</p>
 <div class="host">Served by a different host: ${esc(CROSS_ORIGIN_FRAME_URL)}</div>
 <iframe src="${esc(CROSS_ORIGIN_FRAME_URL)}" title="Cross-origin GPC test iframe"></iframe>
+<h2>Subresource requests</h2>
+<p class="frame-label">Image — same-origin</p>
+<div class="host">1x1 image loaded from this host: ${esc(req.headers.host || '')}/gpc-test/pixel</div>
+<div class="verdict small" id="pixel-same-verdict">Image request: (waiting for the image load…)</div>
+<img src="/gpc-test/pixel?t=${tokSame}" width="1" height="1" alt="">
+<p class="frame-label">Image — cross-origin</p>
+<div class="host">1x1 image loaded from a different host: gpc-test-frame.davidsroy.workers.dev/gpc-test/pixel</div>
+<div class="verdict small" id="pixel-cross-verdict">Image request: (waiting for the image load…)</div>
+<img src="${CROSS_ORIGIN_PIXEL_BASE}/gpc-test/pixel?t=${tokCross}" width="1" height="1" alt="">
 <h2>All received headers (main page request)</h2>
 <table>${rows}</table>
 <p><a href="/gpc-test/log">View visit log</a> · <a href="/gpc-test/popup">Popup round-trip test</a></p>
@@ -94,6 +126,28 @@ try {
   if (typeof v !== 'undefined') document.getElementById('js-fyi').textContent =
     'For comparison only, navigator.globalPrivacyControl reports: ' + v;
 } catch (e) {}
+</script>
+<script>
+function pollPixel(resultUrl, token, elId, tries) {
+  fetch(resultUrl + '?t=' + token, { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      var el = document.getElementById(elId);
+      if (d && d.found) {
+        el.textContent = 'Sec-GPC: 1 received on image request: ' + (d.gpc ? 'YES' : 'NO');
+        el.className = 'verdict small ' + (d.gpc ? 'yes' : 'no');
+      } else if (tries > 0) {
+        setTimeout(function () { pollPixel(resultUrl, token, elId, tries - 1); }, 600);
+      } else {
+        document.getElementById(elId).textContent = 'Image request: (no result recorded — image may have been blocked)';
+      }
+    })
+    .catch(function () {
+      if (tries > 0) setTimeout(function () { pollPixel(resultUrl, token, elId, tries - 1); }, 600);
+    });
+}
+pollPixel('/gpc-test/pixel-result', '${tokSame}', 'pixel-same-verdict', 25);
+pollPixel('${CROSS_ORIGIN_PIXEL_BASE}/gpc-test/pixel-result', '${tokCross}', 'pixel-cross-verdict', 25);
 </script>`;
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(pageShell('GPC Test', body));

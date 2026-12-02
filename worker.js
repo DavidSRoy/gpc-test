@@ -51,6 +51,36 @@ export default {
     const url = new URL(request.url);
     const gpc = request.headers.get('sec-gpc') === '1';
 
+    if (url.pathname === '/gpc-test/pixel') {
+      // 1x1 image subresource. Records whether THIS image request carried
+      // Sec-GPC: 1, keyed by the per-page-load token in ?t= so the parent
+      // page can look up the result for its own load (no cookies involved).
+      logVisit(request, env, ctx, 'pixel:' + url.host);
+      const t = url.searchParams.get('t') || '';
+      if (env.GPC_LOG && t) {
+        const val = JSON.stringify({ gpc: gpc, ts: new Date().toISOString(), host: url.host });
+        ctx.waitUntil(env.GPC_LOG.put('px:' + t, val, { expirationTtl: 3600 }));
+      }
+      const gif = Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'), c => c.charCodeAt(0));
+      return new Response(gif, { headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'no-store' } });
+    }
+
+    if (url.pathname === '/gpc-test/pixel-result') {
+      const t = url.searchParams.get('t') || '';
+      let out = { found: false };
+      if (env.GPC_LOG && t) {
+        const v = await env.GPC_LOG.get('px:' + t);
+        if (v) { try { out = Object.assign({ found: true }, JSON.parse(v)); } catch (e) {} }
+      }
+      return new Response(JSON.stringify(out), {
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store',
+          'Access-Control-Allow-Origin': '*'
+        }
+      });
+    }
+
     if (url.pathname === '/gpc-test/frame') {
       // This page is loaded inside an iframe. Its verdict is based on the
       // headers of THIS frame request only — never the parent page's.
@@ -69,6 +99,8 @@ document.getElementById('js-verdict').textContent =
 
     if (url.pathname === '/gpc-test' || url.pathname === '/gpc-test/') {
       logVisit(request, env, ctx, 'main:' + url.host);
+      const tokSame = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      const tokCross = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
       const rows = [...request.headers.entries()]
         .map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('');
       const body = `
@@ -86,6 +118,17 @@ document.getElementById('js-verdict').textContent =
 <div class="host">Served by a different host: gpc-test-frame.davidsroy.workers.dev/gpc-test/frame</div>
 <iframe src="${CROSS_ORIGIN_FRAME_URL}" title="Cross-origin GPC test iframe"></iframe>
 
+<h2>Subresource requests</h2>
+<p class="frame-label">Image — same-origin</p>
+<div class="host">1x1 image loaded from this host: ${esc(url.host)}/gpc-test/pixel</div>
+<div class="verdict small" id="pixel-same-verdict">Image request: (waiting for the image load…)</div>
+<img src="/gpc-test/pixel?t=${tokSame}" width="1" height="1" alt="">
+
+<p class="frame-label">Image — cross-origin</p>
+<div class="host">1x1 image loaded from a different host: gpc-test-frame.davidsroy.workers.dev/gpc-test/pixel</div>
+<div class="verdict small" id="pixel-cross-verdict">Image request: (waiting for the image load…)</div>
+<img src="https://gpc-test-frame.davidsroy.workers.dev/gpc-test/pixel?t=${tokCross}" width="1" height="1" alt="">
+
 <h2>All received headers (main page request)</h2>
 <table>${rows}</table>
 <p><a href="/gpc-test/log">View visit log</a> · <a href="/gpc-test/popup">Popup round-trip test</a></p>
@@ -94,6 +137,30 @@ try { var v = navigator.globalPrivacyControl;
   if (typeof v !== 'undefined') document.getElementById('js-fyi').textContent =
     'For comparison only, navigator.globalPrivacyControl reports: ' + v;
 } catch (e) {}
+</script>
+<script>
+// Each verdict below is what the server recorded for that image request
+// (looked up by this page load's one-time token) — not a client-side guess.
+function pollPixel(resultUrl, token, elId, tries) {
+  fetch(resultUrl + '?t=' + token, { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      var el = document.getElementById(elId);
+      if (d && d.found) {
+        el.textContent = 'Sec-GPC: 1 received on image request: ' + (d.gpc ? 'YES' : 'NO');
+        el.className = 'verdict small ' + (d.gpc ? 'yes' : 'no');
+      } else if (tries > 0) {
+        setTimeout(function () { pollPixel(resultUrl, token, elId, tries - 1); }, 600);
+      } else {
+        document.getElementById(elId).textContent = 'Image request: (no result recorded — image may have been blocked)';
+      }
+    })
+    .catch(function () {
+      if (tries > 0) setTimeout(function () { pollPixel(resultUrl, token, elId, tries - 1); }, 600);
+    });
+}
+pollPixel('/gpc-test/pixel-result', '${tokSame}', 'pixel-same-verdict', 25);
+pollPixel('https://gpc-test-frame.davidsroy.workers.dev/gpc-test/pixel-result', '${tokCross}', 'pixel-cross-verdict', 25);
 </script>`;
       return new Response(shell('GPC Test', body), { headers: HEADERS });
     }
