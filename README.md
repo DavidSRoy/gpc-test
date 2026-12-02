@@ -24,6 +24,12 @@ It verifies whether a visiting browser sends the `Sec-GPC: 1` HTTP header.
   "Main page", "Same-origin iframe", "Cross-origin iframe" — so one
   screenshot shows all three verdicts at once. Log entries are tagged
   `main:<host>` or `frame:<host>` so frame requests can be told apart.
+- **Image subresource test** — the main page's "Subresource requests"
+  section loads a 1x1 image from `/gpc-test/pixel` on the same origin and
+  from the cross-origin host. Each page load carries a one-time token (no
+  cookies); the pixel endpoint records whether that image request carried
+  `Sec-GPC: 1` under the token, and the page polls `/gpc-test/pixel-result`
+  to render the verdict in the same style as the other sections.
 - **Popup round-trip test** — `/gpc-test/popup` has a button that opens
   `/gpc-test/popup-child` with `window.open()`. The child echoes its own
   Sec-GPC header verdict, its `navigator.globalPrivacyControl` value, and
